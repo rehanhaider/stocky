@@ -104,6 +104,7 @@ from stocky.summary import (
     build_refresh_summary,
     render_markdown,
 )
+from stocky.translate import FROM_COLUMNS, TO_COLUMNS, TranslateResult, translate_csv
 from stocky.yahoo import (
     ProgressCallback,
     YahooDataManager,
@@ -1844,6 +1845,74 @@ def export(
             f"[green]Wrote {result.rows} rows ({escape(', '.join(result.columns))}) "
             f"to {escape(str(result.output))} as {result.format}.[/green]"
         )
+
+
+def _print_translate_result(result: TranslateResult) -> None:
+    """Report on stderr, so stdout carries only the translated file when no --output is given."""
+    added = ", ".join(result.added)
+    error_console.print(
+        f"[green]Added {escape(added)} to {result.matched} of {result.rows} rows, "
+        f"matching the '{escape(result.column)}' column.[/green]"
+    )
+    for label, values, count, why in (
+        ("Not found", result.unmatched, result.unmatched_count, "no instrument has this value"),
+        ("Ambiguous", result.ambiguous, result.ambiguous_count, "more than one instrument has this value"),
+    ):
+        if count:
+            more = f", and {count - len(values)} more" if count > len(values) else ""
+            error_console.print(f"[yellow]{label} ({why}), left empty: {escape(', '.join(values))}{more}.[/yellow]")
+    if result.unmatched_count:
+        error_console.print("[dim]Run 'stocky query <value>' to see whether a value was renamed.[/dim]")
+    if result.output is not None:
+        error_console.print(f"Wrote {escape(str(result.output))}.")
+
+
+@app.command()
+def translate(
+    input_file: Annotated[Path, typer.Argument(help="CSV file with a header row, such as a broker's holdings export.")],
+    from_column: Annotated[
+        str,
+        typer.Option("--from", help=f"Which identifier the file holds: {', '.join(FROM_COLUMNS)}."),
+    ],
+    to_columns: Annotated[
+        str,
+        typer.Option("--to", help=f"Comma-separated identifiers to add, as new columns: {', '.join(TO_COLUMNS)}."),
+    ],
+    column: Annotated[
+        str | None,
+        typer.Option(
+            "--column", help="The file's column that holds the values. Default: one named after --from, else 'symbol'."
+        ),
+    ] = None,
+    output: Annotated[
+        Path | None, typer.Option("--output", "-o", help="File to write. Omit to write to stdout.")
+    ] = None,
+    db_path: Annotated[Path, typer.Option("--db-path", help="SQLite DB path.")] = DEFAULT_DB_PATH,
+) -> None:
+    """Add identifiers to every row of a CSV file, such as Yahoo tickers for a list of Zerodha symbols.
+
+    The file keeps its own columns and rows; the new columns go at the end. A value that matches no instrument,
+    or more than one, leaves its new cells empty and is listed on stderr.
+    """
+    try:
+        text, result = translate_csv(
+            input_file,
+            from_column=from_column.strip(),
+            to_columns=_split_columns(to_columns) or [],
+            column=column,
+            output=output,
+            db_path=db_path,
+        )
+        if output is None:
+            sys.stdout.write(text)
+        else:
+            output.parent.mkdir(parents=True, exist_ok=True)
+            output.write_text(text, encoding="utf-8")
+    except Exception as exc:
+        _print_error(str(exc))
+        raise typer.Exit(1) from exc
+
+    _print_translate_result(result)
 
 
 @app.command()
