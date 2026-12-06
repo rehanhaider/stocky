@@ -57,6 +57,19 @@ def test_translate_leaves_a_value_shared_by_several_instruments_empty(tmp_path, 
     assert (result.matched, result.ambiguous, result.ambiguous_count) == (0, ["ACME LTD"], 1)
 
 
+def test_translate_counts_instruments_not_values_when_judging_ambiguity(tmp_path, seed_consolidated) -> None:
+    db_path = tmp_path / "stocky.db"
+    fund = ("INF000A01010", "etf", None, "FUND", "500001", "SAME FUND", None, "FUND", None, "FUND.BO")
+    seed_consolidated(db_path, [fund, ("INF000A01028", "etf", None, "FUND2", "500002", "SAME FUND", *[None] * 4)])
+    source = _write(tmp_path / "names.csv", "bse_sc_name\nSAME FUND\n")
+
+    # Both instruments are ETFs, but they are still two instruments.
+    text, result = translate_csv(source, from_column="bse_sc_name", to_columns=["ins_type"], db_path=db_path)
+
+    assert _rows(text)[1] == ["SAME FUND", ""]
+    assert (result.matched, result.ambiguous) == (0, ["SAME FUND"])
+
+
 def test_translate_finds_the_column_named_after_from_then_symbol_or_the_one_given(tmp_path, db_path) -> None:
     by_from = _write(tmp_path / "a.csv", "qty,NSE_SYMBOL\n1,INFY\n")
     by_symbol = _write(tmp_path / "b.csv", "SYMBOL,qty\nINFY,1\n")

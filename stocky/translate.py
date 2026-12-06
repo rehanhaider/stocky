@@ -58,18 +58,22 @@ def _choose_column(header: list[str], column: str | None, from_column: str) -> i
     )
 
 
-def _mapping(db_path: Path, from_column: str, to_columns: Sequence[str]) -> dict[str, set[tuple[str, ...]]]:
-    """Map each value of from_column, trimmed and upper-cased, to the distinct to_columns values of its rows."""
+def _mapping(db_path: Path, from_column: str, to_columns: Sequence[str]) -> dict[str, dict[str, tuple[str, ...]]]:
+    """Map each value of from_column, trimmed and upper-cased, to each instrument holding it, by ISIN, and that
+    instrument's to_columns values.
+
+    Keyed by ISIN, so two instruments that share a value stay two even when the requested columns agree.
+    """
     with connect(db_path) as con:
         require_consolidated_table(con, db_path)
         selected = ", ".join(f"COALESCE({column}, '')" for column in to_columns)
         rows = con.execute(
-            f"SELECT {from_column}, {selected} FROM {CONSOLIDATED_TABLE} "
+            f"SELECT {from_column}, isin, {selected} FROM {CONSOLIDATED_TABLE} "
             f"WHERE {from_column} IS NOT NULL AND TRIM({from_column}) != ''"
         ).fetchall()
-    mapping: dict[str, set[tuple[str, ...]]] = {}
-    for value, *found in rows:
-        mapping.setdefault(_key(str(value)), set()).add(tuple(found))
+    mapping: dict[str, dict[str, tuple[str, ...]]] = {}
+    for value, isin, *found in rows:
+        mapping.setdefault(_key(str(value)), {})[isin] = tuple(found)
     return mapping
 
 
@@ -123,10 +127,10 @@ def translate_csv(
     writer.writerow([*header, *to_columns])
     for row in rows:
         value = row[index].strip() if index < len(row) else ""
-        found = mapping.get(_key(value), set()) if value else set()
+        found = mapping.get(_key(value), {}) if value else {}
         added = [""] * len(to_columns)
         if len(found) == 1:
-            added = list(next(iter(found)))
+            added = list(next(iter(found.values())))
             matched += 1
         elif len(found) > 1:
             ambiguous[value] = None
