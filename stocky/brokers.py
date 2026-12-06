@@ -3,7 +3,7 @@ from __future__ import annotations
 import gzip
 import json
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from enum import StrEnum
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -13,6 +13,7 @@ from stocky.database import (
     _escape_like,
     connect,
     missing_database_message,
+    older_import_warnings,
     record_import_provenance,
     table_exists,
     write_schema_version,
@@ -62,6 +63,8 @@ class BrokerImportResult:
     rows: int
     with_isin: int
     in_consolidated: int
+    # The file behind this broker and exchange is older than the one its current rows came from.
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -187,6 +190,30 @@ def load_aliceblue(nse_path: Path, bse_path: Path, db_path: Path = DEFAULT_DB_PA
         return _load_aliceblue(nse_path, bse_path, con)
 
 
+def _broker_sources(broker: str, path: Path, bse_path: Path | None) -> list[tuple[str, Path]]:
+    """The provenance role and file of each source a broker import reads."""
+    if broker == "aliceblue":
+        return [("aliceblue_nse", path), ("aliceblue_bse", bse_path)]
+    return [(broker, path)]
+
+
+def older_broker_inputs(
+    broker: Broker | str, path: Path, db_path: Path = DEFAULT_DB_PATH, *, bse_path: Path | None = None
+) -> dict[str, list[str]]:
+    """Map each exchange to the warnings about its broker files older than the ones its current rows came from.
+
+    Groww and Upstox list both exchanges in one file, so its warning applies to both; Alice Blue has a file each.
+    """
+    broker = Broker(broker).value
+    by_exchange: dict[str, list[str]] = {"NSE": [], "BSE": []}
+    for role, source in _broker_sources(broker, path, bse_path):
+        warnings = older_import_warnings(db_path, BROKER_TABLE, [(role, source)], rows=f"the {broker} rows")
+        exchanges = [role.removeprefix("aliceblue_").upper()] if broker == "aliceblue" else list(by_exchange)
+        for exchange in exchanges:
+            by_exchange[exchange].extend(warnings)
+    return by_exchange
+
+
 def import_broker(
     broker: Broker | str,
     path: Path,
@@ -199,6 +226,7 @@ def import_broker(
     if broker == "aliceblue" and bse_path is None:
         raise ValueError("Alice Blue requires both NSE and BSE files.")
     cash = load_groww(path) if broker == "groww" else load_upstox(path) if broker == "upstox" else None
+    warnings = older_broker_inputs(broker, path, db_path, bse_path=bse_path)
     with connect(db_path) as con:
         con.execute("BEGIN")
         if broker == "aliceblue":
@@ -233,7 +261,13 @@ def import_broker(
             f"FROM {BROKER_TABLE} b WHERE broker = ? GROUP BY broker, exchange ORDER BY exchange",
             (broker,),
         ).fetchall()
-    return [BrokerImportResult(*row) for row in rows]
+    # An exchange left with no rows has no result of its own, so its warnings go with the others' instead of
+    # vanishing; the import has just replaced that exchange's rows with nothing from the older file.
+    present = {row[1] for row in rows}
+    unlisted = [warning for exchange, found in warnings.items() if exchange not in present for warning in found]
+    return [
+        BrokerImportResult(*row, warnings=list(dict.fromkeys([*warnings.get(row[1], []), *unlisted]))) for row in rows
+    ]
 
 
 def search_brokers(

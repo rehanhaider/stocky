@@ -435,6 +435,77 @@ def record_import_provenance(
         )
 
 
+def _when(modified_at: str) -> str:
+    return datetime.fromisoformat(modified_at).astimezone(UTC).strftime("%Y-%m-%d %H:%M UTC")
+
+
+def older_copy_warning(
+    file_name: str,
+    *,
+    sha256: str,
+    modified_at: str,
+    recorded_name: str,
+    recorded_sha256: str,
+    recorded_modified_at: str,
+    built: str,
+    consequence: str,
+) -> str | None:
+    """Describe an input file older than the one recorded for what it would replace, or return None.
+
+    The same content is never older, whatever its modification time. A different file counts as older when it was
+    modified before the recorded one: most source files carry no date of their own, so the modification time is the
+    only clue to which download is newer.
+    """
+    if sha256 == recorded_sha256:
+        return None
+    if datetime.fromisoformat(modified_at) >= datetime.fromisoformat(recorded_modified_at):
+        return None
+    return (
+        f"{file_name} (modified {_when(modified_at)}) is older than the {recorded_name} that {built} "
+        f"(modified {_when(recorded_modified_at)}). {consequence} Check that it is the newest download."
+    )
+
+
+def older_import_warnings(
+    db_path: Path, table_name: str, sources: Sequence[tuple[str, Path]], *, rows: str | None = None
+) -> list[str]:
+    """Warn about each (role, path) source older than the file recorded for the same table and role.
+
+    Reads only, so an import or a dry run can call it before writing; a missing database, record, or file gives no
+    warning. ``rows`` names what the import would replace, the table's rows by default.
+    """
+    if not db_path.exists():
+        return []
+    with connect(db_path) as con:
+        if not table_exists(con, PROVENANCE_IMPORTS_TABLE):
+            return []
+        recorded = {
+            role: (file_name, sha256, modified_at)
+            for role, file_name, sha256, modified_at in con.execute(
+                f"SELECT role, file_name, sha256, modified_at FROM {PROVENANCE_IMPORTS_TABLE} WHERE table_name = ?",
+                (table_name,),
+            )
+        }
+    warnings = []
+    for role, path in sources:
+        if role not in recorded or not path.is_file():
+            continue
+        recorded_name, recorded_sha256, recorded_modified_at = recorded[role]
+        warning = older_copy_warning(
+            path.name,
+            sha256=file_sha256(path),
+            modified_at=datetime.fromtimestamp(path.stat().st_mtime, UTC).isoformat(),
+            recorded_name=recorded_name,
+            recorded_sha256=recorded_sha256,
+            recorded_modified_at=recorded_modified_at,
+            built=f"the current {table_name} rows came from",
+            consequence=f"Importing it replaces {rows or f'the {table_name} rows'} with older ones.",
+        )
+        if warning:
+            warnings.append(warning)
+    return warnings
+
+
 def read_import_provenance(con: sqlite3.Connection) -> list[ImportRecord]:
     """Return the recorded source files of every mapping table, or an empty list for a database without any."""
     if not table_exists(con, PROVENANCE_IMPORTS_TABLE):

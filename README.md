@@ -166,8 +166,10 @@ Before it backs up or writes anything, a rebuild checks its inputs and stops wit
 - the rebuilt table is empty, or has rows with no ISIN or ISINs on more than one row. The error lists them.
 
 When the bhavcopies are older than the ones that built the current table, the rebuild prints a warning on stderr and
-adds it to the `warnings` list of `--json` output. The interactive menu and the terminal UI show the warning and ask
-before writing. A dry run applies the same checks and warning.
+adds it to the `warnings` list of `--json` output. It warns the same way when the Zerodha instruments file differs from
+the one that built the current table and was modified before it: that file carries no date, so its modification time is
+the only clue. The interactive menu and the terminal UI show the warnings and ask before writing. A dry run applies the
+same checks and warnings.
 
 Include sovereign gold bonds in both the preview and the rebuild:
 
@@ -193,6 +195,12 @@ in the `provenance_imports` table: one row per table and source file with the fi
 modification time, row count, import time, and Stocky version. Each import replaces its own records in the same
 transaction as its rows, so a failed import keeps the previous records. A broker import replaces only that broker's
 records. For the AMFI file of `mf import`, the row count is the number of schemes it gave a code.
+
+Each import also warns on stderr, and in the `warnings` list of `--json` output where the command takes `--json`, about
+a source file that differs from the recorded one and was modified before it, since importing it would replace the
+table's rows with older ones.
+The import still runs. `stocky refresh --dry-run` shows the same warnings for every step, so a stale download is caught
+before anything is written.
 
 Before it writes, a rebuild copies the current database into `data/output/backup/`. After a successful write it keeps
 the newest 5 backups of that database and prints each older one it removes; `--keep N` keeps N instead. A dry run, a

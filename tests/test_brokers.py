@@ -3,6 +3,7 @@ import csv
 import gzip
 import hashlib
 import json
+import os
 import sqlite3
 from contextlib import closing
 
@@ -456,3 +457,54 @@ def test_rebuild_keeps_broker_symbols(imported, market_csv_builder, tmp_path):
     before = _read(imported)
     rebuild_database(market_csv_builder(tmp_path / "inputs"), db_path=imported, backup=False)
     assert _read(imported) == before
+
+
+def _make_older(path, rewrite) -> None:
+    mtime = path.stat().st_mtime
+    rewrite()
+    os.utime(path, (mtime - 86400, mtime - 86400))
+
+
+def test_an_older_groww_file_warns_on_each_exchange_it_lists(tmp_path, seed_consolidated, sources):
+    db = tmp_path / "stocky.db"
+    seed_consolidated(db)
+    both = [GROWW, {**GROWW, "exchange": "BSE", "exchange_token": "500325"}]
+    _csv(sources["groww"], both)
+    assert all(result.warnings == [] for result in import_broker("groww", sources["groww"], db))
+
+    _make_older(sources["groww"], lambda: _csv(sources["groww"], [*both, {**GROWW, "exchange_token": "999"}]))
+    results = import_broker("groww", sources["groww"], db)
+
+    assert [result.exchange for result in results] == ["BSE", "NSE"]
+    assert all(len(result.warnings) == 1 for result in results)
+    assert "Importing it replaces the groww rows with older ones." in results[0].warnings[0]
+
+
+def test_an_older_alice_blue_file_warns_only_on_its_own_exchange(tmp_path, seed_consolidated, sources):
+    db = tmp_path / "stocky.db"
+    seed_consolidated(db)
+    import_broker("aliceblue", sources["aliceblue"], db, bse_path=sources["bse"])
+
+    _make_older(sources["bse"], lambda: _csv(sources["bse"], [ALICE_BSE, {**ALICE_BSE, "Token": "999"}]))
+    results = {
+        result.exchange: result
+        for result in import_broker("aliceblue", sources["aliceblue"], db, bse_path=sources["bse"])
+    }
+
+    assert results["NSE"].warnings == []
+    assert len(results["BSE"].warnings) == 1
+    assert results["BSE"].warnings[0].startswith("bse.csv (modified ")
+
+
+def test_an_older_file_that_leaves_an_exchange_empty_still_warns(tmp_path, seed_consolidated, sources):
+    db = tmp_path / "stocky.db"
+    seed_consolidated(db)
+    import_broker("aliceblue", sources["aliceblue"], db, bse_path=sources["bse"])
+
+    # The older BSE file lists no cash equity, so the import keeps only NSE rows.
+    _make_older(sources["bse"], lambda: _csv(sources["bse"], [{**ALICE_BSE, "Instrument Type": "X"}]))
+    results = import_broker("aliceblue", sources["aliceblue"], db, bse_path=sources["bse"])
+
+    assert [result.exchange for result in results] == ["NSE"]
+    assert len(results[0].warnings) == 1
+    assert results[0].warnings[0].startswith("bse.csv (modified ")

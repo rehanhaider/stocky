@@ -1,4 +1,5 @@
 import json
+import os
 import re
 import sqlite3
 
@@ -837,3 +838,53 @@ def test_only_a_rebuild_numbers_a_file_whose_consolidated_has_no_number(tmp_path
         # Once numbered, other writes keep recording the number.
         write_schema_version(con)
         assert con.execute("PRAGMA user_version").fetchone()[0] == SCHEMA_VERSION
+
+
+def _older_copy(path, *, days: int = 1) -> None:
+    """Give path new content and a modification time ``days`` before its current one."""
+    mtime = path.stat().st_mtime
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    os.utime(path, (mtime - days * 86400, mtime - days * 86400))
+
+
+def _recorded_import(tmp_path):
+    db_path = tmp_path / "stocky.db"
+    source = tmp_path / "instruments.csv"
+    source.write_text("a,b\n1,2\n", encoding="utf-8")
+    with database.connect(db_path) as con:
+        database.record_import_provenance(con, "indices", [("zerodha_instruments", source, 1)])
+    return db_path, source
+
+
+def test_older_import_warnings_name_a_different_file_modified_before_the_recorded_one(tmp_path) -> None:
+    db_path, source = _recorded_import(tmp_path)
+    _older_copy(source)
+
+    warnings = database.older_import_warnings(db_path, "indices", [("zerodha_instruments", source)])
+
+    assert len(warnings) == 1
+    assert warnings[0].startswith("instruments.csv (modified ")
+    assert "is older than the instruments.csv that the current indices rows came from" in warnings[0]
+    assert "Importing it replaces the indices rows with older ones." in warnings[0]
+
+
+def test_older_import_warnings_accept_the_same_or_a_newer_file(tmp_path) -> None:
+    db_path, source = _recorded_import(tmp_path)
+    mtime = source.stat().st_mtime
+    # The same content counts as current even with an older modification time.
+    os.utime(source, (mtime - 86400, mtime - 86400))
+    assert database.older_import_warnings(db_path, "indices", [("zerodha_instruments", source)]) == []
+
+    _older_copy(source, days=-2)
+    assert database.older_import_warnings(db_path, "indices", [("zerodha_instruments", source)]) == []
+
+
+def test_older_import_warnings_need_a_record_and_write_nothing(tmp_path) -> None:
+    db_path, source = _recorded_import(tmp_path)
+    _older_copy(source)
+
+    assert database.older_import_warnings(db_path, "bse_debt", [("zerodha_instruments", source)]) == []
+    assert database.older_import_warnings(db_path, "indices", [("other_role", source)]) == []
+    missing = tmp_path / "missing.db"
+    assert database.older_import_warnings(missing, "indices", [("zerodha_instruments", source)]) == []
+    assert not missing.exists()
