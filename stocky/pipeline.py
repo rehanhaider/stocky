@@ -20,6 +20,7 @@ from stocky.database import (
     backups_belong_to,
     connect,
     file_sha256,
+    older_copy_warning,
     prune_backups,
     read_latest_provenance,
     record_build_provenance,
@@ -526,6 +527,28 @@ def older_inputs_warning(trade_date: date, current: BuildProvenance | None) -> s
     )
 
 
+def older_zerodha_warning(source: SourceRecord, current: BuildProvenance | None) -> str | None:
+    """Describe a Zerodha instruments file older than the one that built the current table, or return None.
+
+    The file carries no date, so a different file modified earlier than the recorded one counts as older.
+    """
+    recorded = next(
+        (record for record in (current.sources if current else []) if record.role == "zerodha_instruments"), None
+    )
+    if recorded is None:
+        return None
+    return older_copy_warning(
+        source.file_name,
+        sha256=source.sha256,
+        modified_at=source.modified_at,
+        recorded_name=recorded.file_name,
+        recorded_sha256=recorded.sha256,
+        recorded_modified_at=recorded.modified_at,
+        built="built the current table",
+        consequence="A rebuild from it can replace newer Zerodha symbols with older ones.",
+    )
+
+
 def preview_sources(paths: BhavcopyPaths) -> SourcePreview:
     """Load the three source files and report how many usable rows each holds."""
     require_existing_files(paths)
@@ -611,7 +634,14 @@ def rebuild_database(
 
     report("Comparing with the current database")
     diff, changes = _compare_consolidated(db_path, stocky, sample_size=sample_size)
-    warnings = [warning for warning in (older_inputs_warning(trade_date, diff.current_provenance),) if warning]
+    warnings = [
+        warning
+        for warning in (
+            older_inputs_warning(trade_date, diff.current_provenance),
+            older_zerodha_warning(sources[2], diff.current_provenance),
+        )
+        if warning
+    ]
 
     def result(
         *, backup_path: Path | None = None, build_id: int | None = None, removed_backups: list[Path] | None = None

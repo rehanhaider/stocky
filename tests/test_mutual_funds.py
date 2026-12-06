@@ -407,6 +407,7 @@ def test_mf_commands_print_json(tmp_path, runner, amfi_path) -> None:
         "db_path": str(db_path),
         "mf_instruments": str(mf_path),
         "amfi": str(amfi_path),
+        "warnings": [],
     }
     assert queried.exit_code == 0
     payload = json.loads(queried.stdout)

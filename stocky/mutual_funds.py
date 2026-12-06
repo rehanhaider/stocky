@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -10,6 +10,7 @@ from stocky.database import (
     _escape_like,
     connect,
     missing_database_message,
+    older_import_warnings,
     record_import_provenance,
     table_exists,
     write_schema_version,
@@ -36,6 +37,8 @@ class MutualFundImportResult:
     db_path: Path
     mf_instruments: Path
     amfi: Path
+    # A file is older than the one the current rows came from; see older_mutual_fund_inputs.
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -110,9 +113,17 @@ def load_amfi_codes(path: Path) -> tuple[dict[str, str], set[str]]:
     return {isin: next(iter(scheme_codes)) for isin, scheme_codes in codes.items() if isin not in ambiguous}, ambiguous
 
 
+def older_mutual_fund_inputs(path: Path, amfi_path: Path, db_path: Path = DEFAULT_DB_PATH) -> list[str]:
+    """Warn about each file older than the one the current `mutual_funds` rows came from."""
+    return older_import_warnings(
+        db_path, MUTUAL_FUNDS_TABLE, [("zerodha_mf_instruments", path), ("amfi_nav", amfi_path)]
+    )
+
+
 def import_mutual_funds(path: Path, amfi_path: Path, db_path: Path = DEFAULT_DB_PATH) -> MutualFundImportResult:
     """Replace the `mutual_funds` table with the schemes in one Zerodha file; other tables stay as they are."""
     funds = load_mf_instruments(path)
+    warnings = older_mutual_fund_inputs(path, amfi_path, db_path)
     codes, ambiguous = load_amfi_codes(amfi_path)
     funds["amfi_code"] = funds["isin"].map(codes).replace({float("nan"): None})
     coded_rows = int(funds["amfi_code"].notna().sum())
@@ -143,6 +154,7 @@ def import_mutual_funds(path: Path, amfi_path: Path, db_path: Path = DEFAULT_DB_
         db_path=db_path,
         mf_instruments=path,
         amfi=amfi_path,
+        warnings=warnings,
     )
 
 

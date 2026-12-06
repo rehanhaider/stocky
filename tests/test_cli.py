@@ -2,6 +2,7 @@ import csv
 import dataclasses
 import gzip
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -2187,7 +2188,7 @@ def test_debt_commands_print_json(tmp_path, runner) -> None:
     queried = runner.invoke(app, ["debt", "query", "INE0K0Y08060", "--exact", "--db", str(db_path), "--json"])
 
     assert imported.exit_code == 0
-    assert json.loads(imported.stdout) == {"rows": 3, "db_path": str(db_path), "file": str(debt_path)}
+    assert json.loads(imported.stdout) == {"rows": 3, "db_path": str(db_path), "file": str(debt_path), "warnings": []}
     assert queried.exit_code == 0
     payload = json.loads(queried.stdout)
     assert payload["term"] == "INE0K0Y08060"
@@ -2309,7 +2310,7 @@ def test_indices_commands_print_json_and_filter_exchange(tmp_path, runner) -> No
     filtered = runner.invoke(app, ["indices", "query", "NIFTY", "--exchange", "bse", "--db", str(db_path), "--json"])
 
     assert imported.exit_code == 0
-    assert json.loads(imported.stdout) == {"rows": 3, "db_path": str(db_path), "file": str(path)}
+    assert json.loads(imported.stdout) == {"rows": 3, "db_path": str(db_path), "file": str(path), "warnings": []}
     assert queried.exit_code == 0
     assert json.loads(queried.stdout) == {
         "term": "1016",
@@ -2341,6 +2342,7 @@ def test_indices_import_defaults_to_zerodha_file(tmp_path, monkeypatch, runner) 
         "rows": 3,
         "db_path": "data/output/stocky.db",
         "file": str(path.relative_to(tmp_path)),
+        "warnings": [],
     }
 
 
@@ -3242,3 +3244,58 @@ def test_every_command_that_opens_the_database_takes_db_path() -> None:
 
 def _option_names(command) -> set[str]:
     return {name for parameter in command.params for name in getattr(parameter, "opts", [])}
+
+
+def _append_older(path) -> None:
+    """Add a blank line, which no loader reads, and date the file a day before its last import."""
+    mtime = path.stat().st_mtime
+    path.write_text(path.read_text(encoding="utf-8") + "\n", encoding="utf-8")
+    os.utime(path, (mtime - 86400, mtime - 86400))
+
+
+def test_indices_import_warns_about_an_older_file_on_stderr_and_in_json(tmp_path, runner) -> None:
+    db_path = tmp_path / "stocky.db"
+    path = _write_cli_indices_csv(tmp_path / "instruments.csv")
+    first = runner.invoke(app, ["indices", "import", "--file", str(path), "--db-path", str(db_path)])
+    assert first.exit_code == 0, first.output
+    assert "Warning" not in first.stderr
+    _append_older(path)
+
+    text = runner.invoke(app, ["indices", "import", "--file", str(path), "--db-path", str(db_path)])
+    _append_older(path)
+    as_json = runner.invoke(app, ["indices", "import", "--file", str(path), "--db-path", str(db_path), "--json"])
+
+    assert text.exit_code == 0, text.output
+    assert "Warning: instruments.csv (modified" in " ".join(text.stderr.split())
+    assert "Warning" not in text.stdout
+    assert len(json.loads(as_json.stdout)["warnings"]) == 1
+
+
+def test_refresh_dry_run_warns_about_every_input_older_than_the_last_refresh(refresh_root, runner) -> None:
+    _refreshed_database(refresh_root, runner)
+    market = refresh_root / "data/marketData"
+    older = [
+        market / "zerodha/instruments.csv",
+        market / "zerodha/mf_instruments.csv",
+        market / "amfi/NAVAll.txt",
+        market / "brokers/groww/instrument.csv",
+        market / "brokers/aliceblue/NSE.csv",
+        market / "brokers/aliceblue/BSE.csv",
+    ]
+    for path in older:
+        _append_older(path)
+
+    result = _refresh(runner, "--dry-run")
+    as_json = json.loads(_refresh(runner, "--dry-run", "--json").stdout)
+
+    assert result.exit_code == 0, result.output
+    stderr = " ".join(result.stderr.split())
+    assert "built the current table" in stderr  # the rebuild's Zerodha file
+    for name in ("instruments.csv", "mf_instruments.csv", "NAVAll.txt", "instrument.csv", "NSE.csv", "BSE.csv"):
+        assert f"Warning: {name} (modified" in stderr
+    warnings = {step["name"]: step["result"] for step in as_json["steps"]}
+    assert len(warnings["rebuild"]["warnings"]) == 1
+    assert len(warnings["indices import"]["warnings"]) == 1
+    assert len(warnings["mf import"]["warnings"]) == 2
+    assert warnings["debt import"]["warnings"] == []
+    assert [len(preview["warnings"]) for preview in warnings["brokers import"]] == [1, 0, 2]

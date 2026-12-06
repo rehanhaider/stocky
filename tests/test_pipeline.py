@@ -1,4 +1,5 @@
 import hashlib
+import os
 import sqlite3
 from datetime import date
 from zipfile import ZIP_DEFLATED, ZipFile
@@ -1234,3 +1235,38 @@ def test_search_shows_the_earlier_owner_of_a_symbol_beside_its_current_one(tmp_p
         ("INE111A01011", "zd_bo", None),
         ("INE111A01011", "zd_ns", None),
     ]
+
+
+def _zerodha_warnings(result) -> list[str]:
+    return [warning for warning in result.warnings if "Zerodha symbols" in warning]
+
+
+def test_rebuild_warns_when_the_zerodha_file_is_older_than_the_one_that_built_the_table(
+    tmp_path, market_csv_builder
+) -> None:
+    db_path = tmp_path / "stocky.db"
+    paths = market_csv_builder(tmp_path / "inputs")
+    rebuild_database(paths, db_path=db_path, backup=False)
+    mtime = paths.zerodha.stat().st_mtime
+    paths.zerodha.write_text(paths.zerodha.read_text(encoding="utf-8") + "NFO,998,OTHER\n", encoding="utf-8")
+    os.utime(paths.zerodha, (mtime - 86400, mtime - 86400))
+
+    for dry_run in (True, False):
+        warnings = _zerodha_warnings(rebuild_database(paths, db_path=db_path, backup=False, dry_run=dry_run))
+        assert len(warnings) == 1
+        assert warnings[0].startswith("instruments.csv (modified ")
+        assert "is older than the instruments.csv that built the current table" in warnings[0]
+
+
+def test_rebuild_does_not_warn_about_the_same_or_a_newer_zerodha_file(tmp_path, market_csv_builder) -> None:
+    db_path = tmp_path / "stocky.db"
+    paths = market_csv_builder(tmp_path / "inputs")
+    rebuild_database(paths, db_path=db_path, backup=False)
+    mtime = paths.zerodha.stat().st_mtime
+    os.utime(paths.zerodha, (mtime - 86400, mtime - 86400))
+
+    assert _zerodha_warnings(rebuild_database(paths, db_path=db_path, backup=False)) == []
+
+    paths.zerodha.write_text(paths.zerodha.read_text(encoding="utf-8") + "NFO,998,OTHER\n", encoding="utf-8")
+    os.utime(paths.zerodha, (mtime + 86400, mtime + 86400))
+    assert _zerodha_warnings(rebuild_database(paths, db_path=db_path, backup=False, dry_run=True)) == []

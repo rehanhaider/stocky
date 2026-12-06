@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -9,6 +9,7 @@ from stocky.database import (
     _escape_like,
     connect,
     missing_database_message,
+    older_import_warnings,
     record_import_provenance,
     table_exists,
     write_schema_version,
@@ -35,6 +36,8 @@ class IndicesImportResult:
     rows: int
     db_path: Path
     file: Path
+    # The file is older than the one the current rows came from; see older_indices_inputs.
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -80,9 +83,15 @@ def load_indices(path: Path) -> pd.DataFrame:
     return indices[list(INDICES_COLUMNS)].sort_values("zd_instrument_token").reset_index(drop=True)
 
 
+def older_indices_inputs(path: Path, db_path: Path = DEFAULT_DB_PATH) -> list[str]:
+    """Warn when the instruments file is older than the one the current `indices` rows came from."""
+    return older_import_warnings(db_path, INDICES_TABLE, [("zerodha_instruments", path)])
+
+
 def import_indices(path: Path, db_path: Path = DEFAULT_DB_PATH) -> IndicesImportResult:
     """Replace the `indices` table with one Zerodha file; other tables stay as they are."""
     indices = load_indices(path)
+    warnings = older_indices_inputs(path, db_path)
     column_definitions = ", ".join(
         f"{column} TEXT PRIMARY KEY" if column == "zd_instrument_token" else f"{column} TEXT"
         for column in INDICES_COLUMNS
@@ -102,7 +111,7 @@ def import_indices(path: Path, db_path: Path = DEFAULT_DB_PATH) -> IndicesImport
         record_import_provenance(con, INDICES_TABLE, [("zerodha_instruments", path, len(indices))])
         write_schema_version(con)
 
-    return IndicesImportResult(rows=len(indices), db_path=db_path, file=path)
+    return IndicesImportResult(rows=len(indices), db_path=db_path, file=path, warnings=warnings)
 
 
 def search_indices(

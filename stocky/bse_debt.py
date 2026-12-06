@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -12,6 +12,7 @@ from stocky.database import (
     _escape_like,
     connect,
     missing_database_message,
+    older_import_warnings,
     record_import_provenance,
     table_exists,
     write_schema_version,
@@ -66,6 +67,8 @@ class BseDebtImportResult:
     rows: int
     db_path: Path
     file: Path
+    # The archive is older than the one the current rows came from; see older_bse_debt_inputs.
+    warnings: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -161,9 +164,15 @@ def load_bse_debt(path: Path) -> pd.DataFrame:
     return pd.concat(families, ignore_index=True).sort_values(["family", "isin", "scrip_code"]).reset_index(drop=True)
 
 
+def older_bse_debt_inputs(path: Path, db_path: Path = DEFAULT_DB_PATH) -> list[str]:
+    """Warn when the archive is older than the one the current `bse_debt` rows came from."""
+    return older_import_warnings(db_path, BSE_DEBT_TABLE, [("bse_debt_bhavcopy", path)])
+
+
 def import_bse_debt(path: Path, db_path: Path = DEFAULT_DB_PATH) -> BseDebtImportResult:
     """Replace the `bse_debt` table with one archive; other tables stay as they are."""
     debt = load_bse_debt(path)
+    warnings = older_bse_debt_inputs(path, db_path)
     column_definitions = ", ".join(f"{column} TEXT" for column in BSE_DEBT_COLUMNS)
     placeholders = ", ".join("?" for _ in BSE_DEBT_COLUMNS)
 
@@ -181,7 +190,7 @@ def import_bse_debt(path: Path, db_path: Path = DEFAULT_DB_PATH) -> BseDebtImpor
         record_import_provenance(con, BSE_DEBT_TABLE, [("bse_debt_bhavcopy", path, len(debt))])
         write_schema_version(con)
 
-    return BseDebtImportResult(rows=len(debt), db_path=db_path, file=path)
+    return BseDebtImportResult(rows=len(debt), db_path=db_path, file=path, warnings=warnings)
 
 
 def search_bse_debt(

@@ -27,6 +27,7 @@ from stocky.brokers import (
     load_aliceblue,
     load_groww,
     load_upstox,
+    older_broker_inputs,
     search_brokers,
 )
 from stocky.bse_debt import (
@@ -35,6 +36,7 @@ from stocky.bse_debt import (
     import_bse_debt,
     load_bse_debt,
     newest_bse_debt_archive,
+    older_bse_debt_inputs,
     search_bse_debt,
 )
 from stocky.config import (
@@ -76,13 +78,21 @@ from stocky.enrich import (
     screen_instruments,
 )
 from stocky.export import SNAPSHOT_FORMATS, create_snapshot, export_consolidated, export_tickers
-from stocky.indices import IndicesImportResult, IndicesSearchResult, import_indices, load_indices, search_indices
+from stocky.indices import (
+    IndicesImportResult,
+    IndicesSearchResult,
+    import_indices,
+    load_indices,
+    older_indices_inputs,
+    search_indices,
+)
 from stocky.mutual_funds import (
     MutualFundImportResult,
     MutualFundSearchResult,
     import_mutual_funds,
     load_amfi_codes,
     load_mf_instruments,
+    older_mutual_fund_inputs,
     search_mutual_funds,
 )
 from stocky.pipeline import DEFAULT_DIFF_SAMPLE_SIZE, RebuildDiff, RebuildResult, SourcePreview, rebuild_database
@@ -741,11 +751,18 @@ def _print_rebuild_result(result: RebuildResult) -> None:
         console.print(f"Removed old backup {escape(str(path))}")
 
 
+def _print_warnings(warnings: list[str]) -> None:
+    # dict.fromkeys drops repeats: one Groww or Upstox file warns for both of its exchanges.
+    for warning in dict.fromkeys(warnings):
+        error_console.print(f"[yellow]Warning: {escape(warning)}[/yellow]")
+
+
 def _print_indices_import_result(result: IndicesImportResult) -> None:
     console.print(
         f"[green]Imported {result.rows} indices from {escape(str(result.file))} "
         f"into {escape(str(result.db_path))}.[/green]"
     )
+    _print_warnings(result.warnings)
 
 
 def _print_debt_import_result(result: BseDebtImportResult) -> None:
@@ -753,6 +770,7 @@ def _print_debt_import_result(result: BseDebtImportResult) -> None:
         f"[green]Imported {result.rows} BSE debt rows from {escape(str(result.file))} "
         f"into {escape(str(result.db_path))}.[/green]"
     )
+    _print_warnings(result.warnings)
 
 
 def _print_mf_import_result(result: MutualFundImportResult) -> None:
@@ -764,6 +782,7 @@ def _print_mf_import_result(result: MutualFundImportResult) -> None:
     console.print(f"Ambiguous ISINs: {len(result.ambiguous_isins)}")
     if result.ambiguous_isins:
         console.print(", ".join(result.ambiguous_isins[:10]))
+    _print_warnings(result.warnings)
 
 
 def _print_broker_import_results(results: list[BrokerImportResult]) -> None:
@@ -775,6 +794,7 @@ def _print_broker_import_results(results: list[BrokerImportResult]) -> None:
             result.broker, result.exchange, str(result.rows), str(result.with_isin), str(result.in_consolidated)
         )
     console.print(table)
+    _print_warnings([warning for result in results for warning in result.warnings])
 
 
 def _print_yahoo_update_result(result: YahooUpdateResult) -> None:
@@ -1161,6 +1181,8 @@ class ImportPreview:
     source: str
     files: list[Path]
     rows: int
+    # Files older than the ones the current rows came from, as the import itself would warn.
+    warnings: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -1234,14 +1256,17 @@ def _refresh_rebuild(ctx: _RefreshContext) -> RebuildResult:
 def _refresh_indices(ctx: _RefreshContext) -> IndicesImportResult | ImportPreview:
     if ctx.dry_run:
         rows = len(load_indices(DEFAULT_ZERODHA_INSTRUMENTS))
-        return ImportPreview("indices", [DEFAULT_ZERODHA_INSTRUMENTS], rows)
+        warnings = older_indices_inputs(DEFAULT_ZERODHA_INSTRUMENTS, ctx.db_path)
+        return ImportPreview("indices", [DEFAULT_ZERODHA_INSTRUMENTS], rows, warnings)
     return import_indices(DEFAULT_ZERODHA_INSTRUMENTS, ctx.db_path)
 
 
 def _refresh_debt(ctx: _RefreshContext) -> BseDebtImportResult | ImportPreview:
     archive = newest_bse_debt_archive()
     if ctx.dry_run:
-        return ImportPreview("BSE debt", [archive], len(load_bse_debt(archive)))
+        return ImportPreview(
+            "BSE debt", [archive], len(load_bse_debt(archive)), older_bse_debt_inputs(archive, ctx.db_path)
+        )
     return import_bse_debt(archive, ctx.db_path)
 
 
@@ -1249,18 +1274,22 @@ def _refresh_mutual_funds(ctx: _RefreshContext) -> MutualFundImportResult | Impo
     if ctx.dry_run:
         rows = len(load_mf_instruments(DEFAULT_ZERODHA_MF_INSTRUMENTS))
         load_amfi_codes(DEFAULT_AMFI_NAV)
-        return ImportPreview("mutual funds", [DEFAULT_ZERODHA_MF_INSTRUMENTS, DEFAULT_AMFI_NAV], rows)
+        warnings = older_mutual_fund_inputs(DEFAULT_ZERODHA_MF_INSTRUMENTS, DEFAULT_AMFI_NAV, ctx.db_path)
+        return ImportPreview("mutual funds", [DEFAULT_ZERODHA_MF_INSTRUMENTS, DEFAULT_AMFI_NAV], rows, warnings)
     return import_mutual_funds(DEFAULT_ZERODHA_MF_INSTRUMENTS, DEFAULT_AMFI_NAV, ctx.db_path)
 
 
 def _preview_broker(broker: Broker, db_path: Path) -> ImportPreview:
     if broker is Broker.groww:
-        return ImportPreview(broker.value, [DEFAULT_GROWW_INSTRUMENTS], len(load_groww(DEFAULT_GROWW_INSTRUMENTS)))
-    if broker is Broker.upstox:
-        rows = len(load_upstox(DEFAULT_UPSTOX_INSTRUMENTS))
-        return ImportPreview(broker.value, [DEFAULT_UPSTOX_INSTRUMENTS], rows)
-    rows = len(load_aliceblue(DEFAULT_ALICEBLUE_NSE, DEFAULT_ALICEBLUE_BSE, db_path))
-    return ImportPreview(broker.value, [DEFAULT_ALICEBLUE_NSE, DEFAULT_ALICEBLUE_BSE], rows)
+        files, rows = [DEFAULT_GROWW_INSTRUMENTS], len(load_groww(DEFAULT_GROWW_INSTRUMENTS))
+    elif broker is Broker.upstox:
+        files, rows = [DEFAULT_UPSTOX_INSTRUMENTS], len(load_upstox(DEFAULT_UPSTOX_INSTRUMENTS))
+    else:
+        files = [DEFAULT_ALICEBLUE_NSE, DEFAULT_ALICEBLUE_BSE]
+        rows = len(load_aliceblue(DEFAULT_ALICEBLUE_NSE, DEFAULT_ALICEBLUE_BSE, db_path))
+    by_exchange = older_broker_inputs(broker, files[0], db_path, bse_path=DEFAULT_ALICEBLUE_BSE)
+    warnings = list(dict.fromkeys(warning for warnings in by_exchange.values() for warning in warnings))
+    return ImportPreview(broker.value, files, rows, warnings)
 
 
 def _refresh_brokers(ctx: _RefreshContext) -> list[BrokerImportResult] | list[ImportPreview]:
@@ -1396,6 +1425,7 @@ def _print_import_previews(previews: list[ImportPreview]) -> None:
     for preview in previews:
         files = ", ".join(str(file) for file in preview.files)
         console.print(f"Would import {preview.rows} {escape(preview.source)} rows from {escape(files)}.")
+        _print_warnings(preview.warnings)
 
 
 @app.command()
