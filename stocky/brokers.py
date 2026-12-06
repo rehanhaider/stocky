@@ -261,7 +261,13 @@ def import_broker(
             f"FROM {BROKER_TABLE} b WHERE broker = ? GROUP BY broker, exchange ORDER BY exchange",
             (broker,),
         ).fetchall()
-    return [BrokerImportResult(*row, warnings=warnings.get(row[1], [])) for row in rows]
+    # An exchange left with no rows has no result of its own, so its warnings go with the others' instead of
+    # vanishing; the import has just replaced that exchange's rows with nothing from the older file.
+    present = {row[1] for row in rows}
+    unlisted = [warning for exchange, found in warnings.items() if exchange not in present for warning in found]
+    return [
+        BrokerImportResult(*row, warnings=list(dict.fromkeys([*warnings.get(row[1], []), *unlisted]))) for row in rows
+    ]
 
 
 def search_brokers(
