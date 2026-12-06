@@ -1,7 +1,7 @@
 # Database schema
 
-This page describes the columns of the `consolidated`, `mutual_funds`, `bse_debt`, `indices`, `broker_symbols`, and
-`yahoo_fields` tables in `data/output/stocky.db`. The [README](../README.md) covers installation and the commands that
+This page describes the columns of the `consolidated`, `consolidated_changes`, `mutual_funds`, `bse_debt`, `indices`,
+`broker_symbols`, and `yahoo_fields` tables in `data/output/stocky.db`. The [README](../README.md) covers installation and the commands that
 build them.
 
 ## The consolidated table
@@ -25,6 +25,29 @@ and BSE series `G` symbols starting with `SGB`. Other government securities stay
 For example, Globe Textiles trades only on NSE, so it has `yq_ns = GLOBE.NS` and an empty `yq_bo`. Yahoo's `GLOBE.BO`
 is a different company, and nothing links it to Globe Textiles. Legacy-format bhavcopies (`NSE-cm*bhav.csv`,
 `EQ_ISINCODE_*.CSV`) carry no BSE trading symbol, so a rebuild from them leaves `bse_symbol` and `yq_bo` empty.
+
+## The consolidated_changes table
+
+`consolidated_changes` records every value each rebuild changed in `consolidated`, so an identifier that a later build
+renamed or removed can still be traced to its ISIN. Rows are only added: each rebuild appends its own, in the same
+transaction as the table it writes. A rebuild that changes nothing adds none, and so does the first rebuild of a
+database, which has no earlier table to compare. Records start with schema 3; earlier rebuilds left none.
+
+| Column | Meaning |
+| --- | --- |
+| `build_id` | The rebuild that made the change, as in `provenance_builds` |
+| `trade_date` | The trade date of that rebuild's bhavcopies, as `YYYY-MM-DD` |
+| `isin` | The row's ISIN |
+| `column_name` | The `consolidated` column that changed, such as `nse_symbol` |
+| `old_value`, `new_value` | The value before and after the rebuild. `old_value` is NULL for a value the rebuild added and `new_value` for one it removed |
+
+An ISIN the rebuild added or removed has a row for each value it holds, its `isin` column included. Empty strings
+and NULLs count as the same empty value. For example, a share renamed from `OLDCO` to `NEWCO` on NSE adds
+`nse_symbol`, `zd_ns`, and `yq_ns` rows from the old value to the new one. `stocky query OLDCO` reads this table.
+
+```sql
+SELECT trade_date, isin, column_name, new_value FROM consolidated_changes WHERE old_value = 'OLDCO';
+```
 
 ## The mutual_funds table
 

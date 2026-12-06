@@ -27,11 +27,14 @@ PROVENANCE_BUILDS_TABLE = "provenance_builds"
 PROVENANCE_SOURCES_TABLE = "provenance_sources"
 # Each import replaces its own rows of a mapping table, so the latest record per table and source describes them.
 PROVENANCE_IMPORTS_TABLE = "provenance_imports"
+# Every value a rebuild changed in consolidated, so an identifier that a later build renamed or dropped can still be
+# traced to its ISIN. A build that changed nothing adds no rows.
+CONSOLIDATED_CHANGES_TABLE = "consolidated_changes"
 
-# The layout of every table Stocky writes, provenance_imports included, stored in the file's PRAGMA user_version by
-# each write that creates or replaces a table. Raise it when a table or its columns change. A file written before
-# Stocky recorded the number reads 0.
-SCHEMA_VERSION = 2
+# The layout of every table Stocky writes, provenance_imports and consolidated_changes included, stored in the file's
+# PRAGMA user_version by each write that creates or replaces a table. Raise it when a table or its columns change. A
+# file written before Stocky recorded the number reads 0.
+SCHEMA_VERSION = 3
 # The schema number in which the consolidated table took its current layout. Reads of consolidated check the file
 # against this, not SCHEMA_VERSION, so raising SCHEMA_VERSION for another table does not ask for a rebuild.
 CONSOLIDATED_LAYOUT_VERSION = 1
@@ -144,10 +147,35 @@ class InstrumentMatch:
 
 
 @dataclass(frozen=True)
+class ConsolidatedChange:
+    """One value a rebuild changed: ``old_value`` is None for a value the rebuild added, ``new_value`` for one it
+    removed. An added or removed ISIN has a row for its ``isin`` column too."""
+
+    isin: str
+    column_name: str
+    old_value: str | None
+    new_value: str | None
+
+
+@dataclass(frozen=True)
+class HistoryMatch:
+    """A value an earlier rebuild replaced or removed, with the build that did it and its bhavcopies' trade date."""
+
+    build_id: int
+    trade_date: str | None
+    isin: str
+    column_name: str
+    old_value: str
+    new_value: str | None
+
+
+@dataclass(frozen=True)
 class SearchResult:
     matches: list[InstrumentMatch]
     total: int
     fuzzy: bool = False
+    # Earlier values that equal the term exactly, newest build first, such as a symbol a company has since changed.
+    history: list[HistoryMatch] = field(default_factory=list)
 
 
 class ClosingConnection(sqlite3.Connection):
@@ -265,6 +293,60 @@ def record_build_provenance(
         ],
     )
     return build_id
+
+
+def record_consolidated_changes(
+    con: sqlite3.Connection,
+    *,
+    build_id: int,
+    trade_date: str | None,
+    changes: Sequence[ConsolidatedChange],
+) -> None:
+    """Append one build's changes to consolidated in the caller's transaction; earlier builds' rows stay."""
+    con.execute(
+        f"""
+        CREATE TABLE IF NOT EXISTS {CONSOLIDATED_CHANGES_TABLE} (
+            build_id INTEGER NOT NULL REFERENCES {PROVENANCE_BUILDS_TABLE} (build_id),
+            trade_date TEXT,
+            isin TEXT NOT NULL,
+            column_name TEXT NOT NULL,
+            old_value TEXT,
+            new_value TEXT,
+            PRIMARY KEY (build_id, isin, column_name)
+        )
+        """
+    )
+    con.executemany(
+        f"""
+        INSERT INTO {CONSOLIDATED_CHANGES_TABLE} (build_id, trade_date, isin, column_name, old_value, new_value)
+        VALUES (?, ?, ?, ?, ?, ?)
+        """,
+        [
+            (build_id, trade_date, change.isin, change.column_name, change.old_value, change.new_value)
+            for change in changes
+        ],
+    )
+
+
+def search_history(con: sqlite3.Connection, term: str, *, limit: int) -> list[HistoryMatch]:
+    """Find earlier identifiers that equal term, ignoring case, newest build first.
+
+    Only values a rebuild replaced or removed match, so a current identifier finds nothing here. ins_type is left
+    out: a term such as 'equity' is not an identifier.
+    """
+    if not table_exists(con, CONSOLIDATED_CHANGES_TABLE):
+        return []
+    rows = con.execute(
+        f"""
+        SELECT build_id, trade_date, isin, column_name, old_value, new_value
+        FROM {CONSOLIDATED_CHANGES_TABLE}
+        WHERE UPPER(old_value) = ? AND column_name != 'ins_type'
+        ORDER BY build_id DESC, isin, column_name
+        LIMIT ?
+        """,
+        (term.upper(), limit),
+    ).fetchall()
+    return [HistoryMatch(*row) for row in rows]
 
 
 def read_latest_provenance(con: sqlite3.Connection) -> BuildProvenance | None:
@@ -699,8 +781,10 @@ def search_instruments(
             {**params, "limit": limit},
         ).fetchall()
 
+        history = search_history(con, cleaned, limit=limit)
         fuzzy_matches = False
-        if not exact and total == 0:
+        # A term that an earlier build held is an identifier that changed, so close names would only distract.
+        if not exact and total == 0 and not history:
             fuzzy_rows = []
             for row in con.execute(
                 f"""
@@ -739,7 +823,7 @@ def search_instruments(
             fuzzy_matches = bool(rows)
 
     matches = [InstrumentMatch(*(str(value) if value is not None else None for value in row)) for row in rows]
-    return SearchResult(matches=matches, total=total, fuzzy=fuzzy_matches)
+    return SearchResult(matches=matches, total=total, fuzzy=fuzzy_matches, history=history)
 
 
 def is_usable_yahoo_payload(payload: object) -> bool:

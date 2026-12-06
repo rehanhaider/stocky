@@ -50,6 +50,8 @@ def test_summary_of_a_refreshed_database_passes_and_lists_sources_counts_and_gap
     assert summary.passed, summary.checks
     assert summary.table_counts == {
         "broker_symbols": 1,
+        # The only rebuild found no table to change, so it recorded no changes.
+        "consolidated_changes": 0,
         "bse_debt": 3,
         "consolidated": 1,
         "indices": 1,

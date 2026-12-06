@@ -14,6 +14,7 @@ from stocky.database import (
     CONSOLIDATED_TABLE,
     BackupPruneError,
     BuildProvenance,
+    ConsolidatedChange,
     SourceRecord,
     backup_database,
     backups_belong_to,
@@ -22,6 +23,7 @@ from stocky.database import (
     prune_backups,
     read_latest_provenance,
     record_build_provenance,
+    record_consolidated_changes,
     table_exists,
     write_schema_version,
 )
@@ -341,6 +343,38 @@ def diff_consolidated(
     unchanged, and duplicate rows add up to ``rebuilt_rows``, and kept, removed, and duplicate rows
     add up to ``current_rows``.
     """
+    return _compare_consolidated(db_path, rebuilt, sample_size=sample_size)[0]
+
+
+def _value_changes(
+    before: dict[str, dict[str, str | None]], after: dict[str, dict[str, str | None]], columns: list[str]
+) -> list[ConsolidatedChange]:
+    """Every value that differs between the two tables, by ISIN; an added or removed ISIN lists its isin too."""
+    changes: list[ConsolidatedChange] = []
+    for isin in sorted(before.keys() | after.keys()):
+        old_row, new_row = before.get(isin), after.get(isin)
+        if old_row is None or new_row is None:
+            changes.append(
+                ConsolidatedChange(isin, "isin", None if old_row is None else isin, None if new_row is None else isin)
+            )
+        for column in columns:
+            old_value = None if old_row is None else old_row[column]
+            new_value = None if new_row is None else new_row[column]
+            if old_value != new_value:
+                changes.append(ConsolidatedChange(isin, column, old_value, new_value))
+    return changes
+
+
+def _compare_consolidated(
+    db_path: Path,
+    rebuilt: pd.DataFrame,
+    *,
+    sample_size: int,
+) -> tuple[RebuildDiff, list[ConsolidatedChange]]:
+    """Return diff_consolidated's comparison and every value it found changed.
+
+    A database without a consolidated table has nothing to change, so its first build lists no changes.
+    """
     import pandas as pd
 
     if sample_size < 0:
@@ -348,11 +382,13 @@ def diff_consolidated(
 
     current = pd.DataFrame(columns=list(CONSOLIDATED_COLUMNS))
     current_provenance = None
+    has_current_table = False
     # Check first: connect() would create an empty database file during a dry run.
     if db_path.exists():
         with connect(db_path) as con:
             current_provenance = read_latest_provenance(con)
-            if table_exists(con, CONSOLIDATED_TABLE):
+            has_current_table = table_exists(con, CONSOLIDATED_TABLE)
+            if has_current_table:
                 current = pd.read_sql(f"SELECT * FROM {CONSOLIDATED_TABLE}", con, dtype=object)
 
     rebuilt_frame = rebuilt.reset_index()
@@ -379,7 +415,7 @@ def diff_consolidated(
 
     rebuilt_rows = _records_by_isin(rebuilt_frame, [column for column in CONSOLIDATED_COLUMNS if column != "isin"])
     current_rows = _records_by_isin(current, [column for column in current.columns if column != "isin"])
-    return RebuildDiff(
+    diff = RebuildDiff(
         current_rows=len(current),
         rebuilt_rows=len(rebuilt_frame),
         added=len(added),
@@ -396,6 +432,7 @@ def diff_consolidated(
         sample_duplicates=sorted(_duplicate_isins(current) | _duplicate_isins(rebuilt_frame))[:sample_size],
         current_provenance=current_provenance,
     )
+    return diff, _value_changes(before, after, compared) if has_current_table else []
 
 
 # How many offending rows a validation error names before it summarizes the rest.
@@ -573,7 +610,7 @@ def rebuild_database(
     ]
 
     report("Comparing with the current database")
-    diff = diff_consolidated(db_path, stocky, sample_size=sample_size)
+    diff, changes = _compare_consolidated(db_path, stocky, sample_size=sample_size)
     warnings = [warning for warning in (older_inputs_warning(trade_date, diff.current_provenance),) if warning]
 
     def result(
@@ -617,6 +654,7 @@ def rebuild_database(
             consolidated_rows=len(stocky),
             sources=sources,
         )
+        record_consolidated_changes(con, build_id=build_id, trade_date=trade_date.isoformat(), changes=changes)
 
     # Only after the write succeeds, so a failed rebuild never costs a backup.
     removed_backups = []

@@ -10,11 +10,14 @@ import stocky.database as database
 import stocky.pipeline as pipeline
 from stocky import __version__
 from stocky.database import (
+    CONSOLIDATED_CHANGES_TABLE,
     CONSOLIDATED_COLUMNS,
     CONSOLIDATED_TABLE,
     PROVENANCE_BUILDS_TABLE,
     SCHEMA_VERSION,
+    HistoryMatch,
     read_latest_provenance,
+    search_instruments,
 )
 from stocky.pipeline import (
     RowChange,
@@ -1087,4 +1090,147 @@ def test_rebuild_database_lists_the_backups_removed_before_a_prune_failure(
     assert result.removed_backups == [old[0]]
     assert result.warnings == [
         f"The rebuild was written, but removing old backups in {backup_dir} failed: {old[1]}: Permission denied"
+    ]
+
+
+def _changes(db_path) -> list[tuple]:
+    with sqlite3.connect(db_path) as con:
+        return con.execute(
+            f"SELECT build_id, trade_date, isin, column_name, old_value, new_value FROM {CONSOLIDATED_CHANGES_TABLE} "
+            "ORDER BY build_id, isin, column_name"
+        ).fetchall()
+
+
+def test_rebuild_database_records_every_value_it_changed(tmp_path, market_csv_builder, seed_consolidated) -> None:
+    db_path = tmp_path / "stocky.db"
+    seed_consolidated(db_path)
+
+    result = rebuild_database(market_csv_builder(tmp_path / "inputs"), db_path=db_path, backup=False)
+
+    changes = _changes(db_path)
+    assert {row[:2] for row in changes} == {(result.build_id, "2021-05-03")}
+    by_isin = {}
+    for _, _, isin, column, old, new in changes:
+        by_isin.setdefault(isin, {})[column] = (old, new)
+    # The legacy fixture files carry no BSE trading symbol, so RELIANCE loses its BSE symbol and Yahoo ticker.
+    assert by_isin["INE002A01018"] == {"bse_symbol": ("RELIANCE", None), "yq_bo": ("RELIANCE.BO", None)}
+    # A removed ISIN lists the ISIN and each value it held; 20MICRONS stored yq_bo as '', which is no value.
+    assert by_isin["INE144J01027"] == {
+        "isin": ("INE144J01027", None),
+        "ins_type": ("equity", None),
+        "bse_symbol": ("20MICRONS", None),
+        "bse_sc_code": ("533022", None),
+        "bse_sc_name": ("20 MICRONS LTD", None),
+        "zd_bo": ("20MICRONS", None),
+    }
+    assert set(by_isin) == {"INE002A01018", "INE009A01021", "INE144J01027", "INE999Z01019"}
+
+
+def test_rebuild_database_records_an_added_isin_with_each_value(
+    tmp_path, market_csv_builder, seed_consolidated
+) -> None:
+    db_path = tmp_path / "stocky.db"
+    seed_consolidated(db_path, [])
+
+    rebuild_database(market_csv_builder(tmp_path / "inputs"), db_path=db_path, backup=False)
+
+    assert [row[2:] for row in _changes(db_path)] == [
+        ("INE002A01018", "bse_sc_code", None, "500325"),
+        ("INE002A01018", "bse_sc_name", None, "RELIANCE INDUSTRIES"),
+        ("INE002A01018", "ins_type", None, "equity"),
+        ("INE002A01018", "isin", None, "INE002A01018"),
+        ("INE002A01018", "nse_symbol", None, "RELIANCE"),
+        ("INE002A01018", "yq_ns", None, "RELIANCE.NS"),
+        ("INE002A01018", "zd_bo", None, "RELIANCE"),
+        ("INE002A01018", "zd_ns", None, "RELIANCE"),
+    ]
+
+
+def test_first_and_unchanged_rebuilds_record_no_changes(tmp_path, market_csv_builder) -> None:
+    db_path = tmp_path / "stocky.db"
+    paths = market_csv_builder(tmp_path / "inputs")
+
+    rebuild_database(paths, db_path=db_path, backup=False)
+    rebuild_database(paths, db_path=db_path, backup=False)
+
+    assert _changes(db_path) == []
+
+
+def test_rebuild_dry_run_records_no_changes(tmp_path, market_csv_builder, seed_consolidated) -> None:
+    db_path = tmp_path / "stocky.db"
+    seed_consolidated(db_path)
+
+    rebuild_database(market_csv_builder(tmp_path / "inputs"), db_path=db_path, dry_run=True)
+
+    with sqlite3.connect(db_path) as con:
+        assert not database.table_exists(con, CONSOLIDATED_CHANGES_TABLE)
+
+
+def test_failed_change_record_rolls_back_the_rebuild(tmp_path, market_csv_builder, monkeypatch) -> None:
+    db_path = tmp_path / "stocky.db"
+    rebuild_database(market_csv_builder(tmp_path / "first"), db_path=db_path, backup=False)
+
+    def fail(*args, **kwargs):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(pipeline, "record_consolidated_changes", fail)
+    with pytest.raises(sqlite3.OperationalError):
+        rebuild_database(
+            market_csv_builder(tmp_path / "second", isin="INE009A01021", symbol="INFY", bse_code="500209"),
+            db_path=db_path,
+            backup=False,
+        )
+
+    with sqlite3.connect(db_path) as con:
+        assert con.execute("SELECT isin FROM consolidated").fetchall() == [("INE002A01018",)]
+        assert con.execute(f"SELECT COUNT(*) FROM {PROVENANCE_BUILDS_TABLE}").fetchone()[0] == 1
+
+
+def _renamed(tmp_path, market_csv_builder):
+    """Build OLDCO, then rebuild from a later day on which the same ISIN trades as NEWCO."""
+    db_path = tmp_path / "stocky.db"
+    isin = "INE123A01011"
+    rebuild_database(market_csv_builder(tmp_path / "first", isin=isin, symbol="OLDCO"), db_path=db_path, backup=False)
+    second = market_csv_builder(tmp_path / "second", trade_date=date(2021, 5, 4), isin=isin, symbol="NEWCO")
+    rebuild_database(second, db_path=db_path, backup=False)
+    return db_path
+
+
+def test_search_finds_a_renamed_symbol_in_earlier_builds_instead_of_close_names(tmp_path, market_csv_builder) -> None:
+    db_path = _renamed(tmp_path, market_csv_builder)
+
+    result = search_instruments("oldco", db_path)
+
+    assert (result.total, result.matches, result.fuzzy) == (0, [], False)
+    assert result.history == [
+        HistoryMatch(2, "2021-05-04", "INE123A01011", column, "OLDCO", "NEWCO")
+        for column in ("nse_symbol", "zd_bo", "zd_ns")
+    ]
+    assert search_instruments("OLDCO", db_path, exact=True).history == result.history
+    assert search_instruments("OLDCO", db_path, limit=1).history == result.history[:1]
+
+
+def test_search_finds_nothing_earlier_for_a_current_symbol(tmp_path, market_csv_builder) -> None:
+    db_path = _renamed(tmp_path, market_csv_builder)
+
+    result = search_instruments("NEWCO", db_path)
+
+    assert result.total == 1
+    assert result.history == []
+
+
+def test_search_shows_the_earlier_owner_of_a_symbol_beside_its_current_one(tmp_path, market_csv_builder) -> None:
+    db_path = tmp_path / "stocky.db"
+    rebuild_database(market_csv_builder(tmp_path / "first", isin="INE111A01011"), db_path=db_path, backup=False)
+    # A new ISIN for the same symbol, as after a face value change.
+    second = market_csv_builder(tmp_path / "second", trade_date=date(2021, 5, 4), isin="INE111A01029")
+    rebuild_database(second, db_path=db_path, backup=False)
+
+    result = search_instruments("RELIANCE", db_path, exact=True)
+
+    assert [match.isin for match in result.matches] == ["INE111A01029"]
+    assert [(h.isin, h.column_name, h.new_value) for h in result.history] == [
+        ("INE111A01011", "nse_symbol", None),
+        ("INE111A01011", "zd_bo", None),
+        ("INE111A01011", "zd_ns", None),
     ]
