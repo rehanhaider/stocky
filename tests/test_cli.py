@@ -624,6 +624,46 @@ def test_query_and_lookup_print_bracketed_values_literally(tmp_path, seed_consol
     assert lookup.stdout.count("ACME [/] LTD") == 2  # the title and the name row
 
 
+def _renamed_database(tmp_path, market_csv_builder) -> Path:
+    db_path = tmp_path / "stocky.db"
+    for directory, trade_date, symbol in (("first", date(2021, 5, 3), "OLDCO"), ("second", date(2021, 5, 4), "NEWCO")):
+        paths = market_csv_builder(tmp_path / directory, trade_date=trade_date, isin="INE123A01011", symbol=symbol)
+        pipeline.rebuild_database(paths, db_path=db_path, backup=False)
+    return db_path
+
+
+def test_query_prints_a_renamed_symbol_from_earlier_builds(tmp_path, market_csv_builder, runner) -> None:
+    db_path = _renamed_database(tmp_path, market_csv_builder)
+
+    result = runner.invoke(app, ["query", "OLDCO", "--db-path", str(db_path)], terminal_width=120)
+
+    assert result.exit_code == 0
+    assert "'OLDCO' in earlier builds" in result.stdout
+    assert "2021-05-04" in result.stdout
+    assert "NSE symbol" in result.stdout
+    assert "NEWCO" in result.stdout
+    assert "No current instrument matches 'OLDCO'." in result.stdout
+    assert "closest names" not in result.stdout
+
+
+def test_query_json_lists_earlier_builds(tmp_path, market_csv_builder, runner) -> None:
+    db_path = _renamed_database(tmp_path, market_csv_builder)
+
+    result = runner.invoke(app, ["query", "OLDCO", "--db-path", str(db_path), "--json"])
+
+    payload = json.loads(result.stdout)
+    assert result.exit_code == 0
+    assert payload["total"] == 0
+    assert payload["history"][0] == {
+        "build_id": 2,
+        "trade_date": "2021-05-04",
+        "isin": "INE123A01011",
+        "column_name": "nse_symbol",
+        "old_value": "OLDCO",
+        "new_value": "NEWCO",
+    }
+
+
 def test_query_prints_fuzzy_hint(tmp_path, seed_consolidated, runner) -> None:
     db_path = tmp_path / "stocky.db"
     seed_consolidated(db_path)

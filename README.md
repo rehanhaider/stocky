@@ -12,8 +12,9 @@
 ## Database tables
 
 `data/output/stocky.db` holds the `consolidated` table, one row per ISIN with its BSE, NSE, Zerodha, and Yahoo
-symbols, the separate `mutual_funds`, `bse_debt`, `indices`, and `broker_symbols` tables, and `yahoo_fields`, the
-fields Stocky reads from each ticker's Yahoo Finance response. The [schema reference](docs/schema.md) lists each
+symbols, the separate `mutual_funds`, `bse_debt`, `indices`, and `broker_symbols` tables, `yahoo_fields`, the
+fields Stocky reads from each ticker's Yahoo Finance response, and `consolidated_changes`, every value a rebuild changed
+in `consolidated`, so a renamed or delisted symbol can still be traced to its ISIN. The [schema reference](docs/schema.md) lists each
 table's columns and sources.
 
 The raw Yahoo responses are not in `stocky.db`. `stocky yahoo update` keeps them in a cache file beside the database,
@@ -273,7 +274,10 @@ uv run stocky refresh --date 2026-07-17 --stale-days 90 --dry-run
 uv run stocky refresh --date 2026-07-17 --stale-days 90
 ```
 
-Look up an instrument by symbol, ISIN, BSE scrip code, or name fragment. When nothing matches directly, `query` shows the closest names:
+Look up an instrument by symbol, ISIN, BSE scrip code, or name fragment. When the term is an identifier that an
+earlier rebuild replaced or removed, such as an old symbol, `query` lists each change with the trade date of the
+rebuild that made it and the value that replaced it. When nothing matches directly or in earlier builds, `query` shows
+the closest names:
 
 ```bash
 uv run stocky query RELIANCE

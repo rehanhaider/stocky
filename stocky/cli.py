@@ -55,6 +55,7 @@ from stocky.config import (
 from stocky.database import (
     BuildProvenance,
     DatabaseStatus,
+    HistoryMatch,
     ImportRecord,
     InstrumentMatch,
     SearchResult,
@@ -336,9 +337,32 @@ def _print_imports(imports: list[ImportRecord]) -> None:
     console.print(table)
 
 
+def _print_history(term: str, history: list[HistoryMatch]) -> None:
+    table = Table(title=f"'{escape(term)}' in earlier builds")
+    for header in ("Changed in", "ISIN", "Column", "Was", "Now"):
+        table.add_column(header)
+    for change in history:
+        table.add_row(
+            escape(change.trade_date or f"build {change.build_id}"),
+            escape(change.isin),
+            escape(_COLUMN_LABELS.get(change.column_name, change.column_name)),
+            escape(change.old_value),
+            escape(change.new_value) if change.new_value is not None else "[dim]removed[/dim]",
+        )
+    console.print(table)
+
+
 def _print_search_result(term: str, result: SearchResult, *, numbered: bool = False) -> None:
+    if result.history:
+        _print_history(term, result.history)
     if result.total == 0:
-        console.print(f"[yellow]No matches for '{escape(term)}'.[/yellow]")
+        if result.history:
+            console.print(
+                f"[yellow]No current instrument matches '{escape(term)}'.[/yellow] "
+                "[dim]Run 'stocky lookup <ISIN>' for an ISIN's current identifiers.[/dim]"
+            )
+        else:
+            console.print(f"[yellow]No matches for '{escape(term)}'.[/yellow]")
         return
 
     if result.fuzzy:
