@@ -200,12 +200,13 @@ def load_nse_equities(path: Path, *, include_sgb: bool = False) -> pd.DataFrame:
 def load_zerodha_instruments(path: Path) -> pd.DataFrame:
     import pandas as pd
 
-    instruments = _strip_dataframe_strings(pd.read_csv(path))
-    _require_columns(instruments, {"segment", "exchange_token", "tradingsymbol"}, f"Zerodha instruments ({path})")
+    columns = ["segment", "exchange_token", "tradingsymbol"]
+    # Only these columns are read and cleaned; the file has many more, and stripping them all doubled the rebuild time.
+    instruments = pd.read_csv(path, usecols=lambda name: name in columns)
+    _require_columns(instruments, set(columns), f"Zerodha instruments ({path})")
 
-    instruments = instruments.query("segment == 'BSE' or segment == 'NSE'")[
-        ["segment", "exchange_token", "tradingsymbol"]
-    ].copy()
+    instruments = _strip_dataframe_strings(instruments[columns])
+    instruments = instruments.query("segment == 'BSE' or segment == 'NSE'").copy()
     instruments["exchange_token"] = instruments["exchange_token"].astype(str)
     instruments["tradingsymbol"] = instruments["tradingsymbol"].astype(str)
     return instruments

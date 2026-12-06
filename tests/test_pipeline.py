@@ -778,6 +778,20 @@ def test_load_zerodha_instruments_filters_segments_and_normalizes_tokens(tmp_pat
     ]
 
 
+def test_load_zerodha_instruments_strips_spaces_from_the_columns_it_keeps(tmp_path) -> None:
+    path = tmp_path / "instruments.csv"
+    path.write_text(
+        "instrument_token,exchange_token,tradingsymbol,name,segment\n"
+        "1, 500325 , RELIANCE ,  RELIANCE INDUSTRIES ,BSE \n"
+        "2,9,NIFTY,NIFTY 50,INDICES\n",
+        encoding="utf-8",
+    )
+
+    result = load_zerodha_instruments(path)
+
+    assert result.to_dict("records") == [{"segment": "BSE", "exchange_token": "500325", "tradingsymbol": "RELIANCE"}]
+
+
 def test_load_zerodha_instruments_requires_expected_columns(tmp_path) -> None:
     path = tmp_path / "instruments.csv"
     path.write_text("segment,tradingsymbol\nNSE,RELIANCE\n", encoding="utf-8")
