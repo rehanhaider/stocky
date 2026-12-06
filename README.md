@@ -383,6 +383,24 @@ uv run stocky brokers query "Reliance" --broker upstox --exchange nse --limit 10
 uv run stocky brokers query 'NSE_EQ|INE002A01018' --exact --json
 ```
 
+Add identifiers to every row of a CSV file, such as Yahoo tickers for a Zerodha holdings export. `--from` names the
+identifier the file holds and `--to` the ones to add, as new columns at the end, from the `consolidated` columns listed
+in the [schema reference](docs/schema.md). The file's column is the one named after `--from`, else `symbol`, in any
+case; `--column` names another. Values match exactly, ignoring case and surrounding spaces. A value that matches no
+instrument, or more than one, leaves its new cells empty, and stderr lists it. The file goes to stdout, or to
+`--output`:
+
+```bash
+uv run stocky translate holdings.csv --from zd_ns --to yq_ns,isin
+uv run stocky translate holdings.csv --from zd_ns --to yq_ns --column Instrument -o holdings-yahoo.csv
+```
+
+```text
+Symbol,Qty,yq_ns,isin
+RELIANCE,10,RELIANCE.NS,INE002A01018
+INFY,5,INFY.NS,INE009A01021
+```
+
 Search and inspect equivalent identifiers in a standalone explorer:
 
 ```bash
