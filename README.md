@@ -22,11 +22,11 @@ The raw Yahoo responses are not in `stocky.db`. `stocky yahoo update` keeps them
 
 ## Release data
 
-Release `v4.0.0` replaces the `yahoo_responses` table of raw Yahoo responses with `yahoo_fields`, which holds the
-fields read from them, and takes the file from 40.9 MB to 11.1 MB. See the
-[v4.0.0 release notes](docs/releases/v4.0.0.md) for the breaking change, the
-[v3.0.0 notes](docs/releases/v3.0.0.md) for the tables, labels, and schema number added before it, and the
-[v2.0.0 notes](docs/releases/v2.0.0.md) for the earlier column change. `data/output/stocky.db` is versioned with the
+Release `v4.1.0` refreshes the database from the 2026-12-04 sources and adds the `consolidated_changes` history,
+stale-input warnings, and `stocky translate`; see the [v4.1.0 release notes](docs/releases/v4.1.0.md). The
+[v4.0.0 notes](docs/releases/v4.0.0.md) describe the move of raw Yahoo responses out of the file, the
+[v3.0.0 notes](docs/releases/v3.0.0.md) the tables, labels, and schema number added before it, and the
+[v2.0.0 notes](docs/releases/v2.0.0.md) the earlier column change. `data/output/stocky.db` is versioned with the
 repository; pin the release tag to use that database version.
 
 ### Quick start for consumers
@@ -34,11 +34,11 @@ repository; pin the release tag to use that database version.
 Download the database at a release tag and check its hash:
 
 ```bash
-curl -fLo stocky.db https://raw.githubusercontent.com/rehanhaider/stocky/v4.0.0/data/output/stocky.db
+curl -fLo stocky.db https://raw.githubusercontent.com/rehanhaider/stocky/v4.1.0/data/output/stocky.db
 shasum -a 256 stocky.db
 ```
 
-SHA-256 for `v4.0.0`: `3bfe9e93702df14cf2f2ac9d1f32ac853588574c23aa2018017826f704b15a15`.
+SHA-256 for `v4.1.0`: `330fa524f03c433d75e8501714565ebacd3349dd4a591deb7dd2b84ddd6f29a9`.
 
 Look up an instrument's identifiers on both exchanges:
 
