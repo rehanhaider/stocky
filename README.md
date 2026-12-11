@@ -264,13 +264,13 @@ uv run stocky status
 Validate the database and write the refresh summary. It lists the rebuild's and the imports' source files, every
 table's row count, column coverage, Yahoo fetch dates, and the tickers without Yahoo fields, and exits with status 1
 when a check fails, including when a mapping table is empty or has no import record. See the
-[quarterly refresh checklist](docs/refresh-checklist.md) for the full refresh steps:
+[monthly refresh checklist](docs/refresh-checklist.md) for the full refresh steps:
 
 ```bash
 uv run stocky summary --output data/output/refresh-summary.md
 ```
 
-Run the whole quarterly refresh in one command: the rebuild (keeping SGB rows when the current table has them),
+Run the whole monthly refresh in one command: the rebuild (keeping SGB rows when the current table has them),
 `indices import`, `debt import`, `mf import`, `brokers import`, `yahoo update` for NSE and then BSE, and `summary`, in
 that order, with each command's default input files. `--dry-run` shows every step's preview and writes nothing;
 `--stale-days` applies to both Yahoo updates. The summary step writes `data/output/refresh-summary.md` (or
@@ -278,8 +278,8 @@ that order, with each command's default input files. `--dry-run` shows every ste
 and exits with status 1:
 
 ```bash
-uv run stocky refresh --date 2026-07-17 --stale-days 90 --dry-run
-uv run stocky refresh --date 2026-07-17 --stale-days 90
+uv run stocky refresh --date 2026-07-17 --stale-days 20 --dry-run
+uv run stocky refresh --date 2026-07-17 --stale-days 20
 ```
 
 Look up an instrument by symbol, ISIN, BSE scrip code, or name fragment. When the term is an identifier that an

@@ -1,7 +1,7 @@
-# Quarterly refresh checklist
+# Monthly refresh checklist
 
-Use this checklist to refresh `data/output/stocky.db`. Stocky treats exchange bhavcopies as manually downloaded local
-inputs, so step 1 stays manual.
+Use this checklist to refresh `data/output/stocky.db` every month, using the last trading day of the month as the trade
+date. Stocky treats exchange bhavcopies as manually downloaded local inputs, so step 1 stays manual.
 
 1. Download the inputs into the ignored local folders:
    - the BSE and NSE bhavcopies for one trade date into `data/marketData/bhavCopies`;
@@ -24,8 +24,8 @@ inputs, so step 1 stays manual.
    completed. Its summary step writes `data/output/refresh-summary.md`, passed or failed. Then go on to step 6:
 
    ```bash
-   uv run stocky refresh --date YYYY-MM-DD --stale-days 90 --dry-run
-   uv run stocky refresh --date YYYY-MM-DD --stale-days 90
+   uv run stocky refresh --date YYYY-MM-DD --stale-days 20 --dry-run
+   uv run stocky refresh --date YYYY-MM-DD --stale-days 20
    ```
 
 2. Preview the rebuild. Nothing is written:
@@ -45,13 +45,14 @@ inputs, so step 1 stays manual.
    Keep `--include-sgb`: a rebuild without the flag drops the SGB rows. It needs UDiFF bhavcopies.
 
 4. Preview the Yahoo update, then run it for each exchange. `--stale-days` fetches only tickers with no Yahoo fields
-   or old ones; add `--symbols` to refresh named tickers only. The fields go to `yahoo_fields` in the database and the
-   raw responses to `data/output/stocky_yahoo_cache.db`, which stays local:
+   or old ones. At 20 days, each monthly run fetches every ticker again, and a run that stopped partway skips those it
+   already fetched. Add `--symbols` to refresh named tickers only. The fields go to `yahoo_fields` in the database and
+   the raw responses to `data/output/stocky_yahoo_cache.db`, which stays local:
 
    ```bash
-   uv run stocky yahoo update --exchange NSE --stale-days 90 --dry-run
-   uv run stocky yahoo update --exchange NSE --stale-days 90
-   uv run stocky yahoo update --exchange BSE --stale-days 90
+   uv run stocky yahoo update --exchange NSE --stale-days 20 --dry-run
+   uv run stocky yahoo update --exchange NSE --stale-days 20
+   uv run stocky yahoo update --exchange BSE --stale-days 20
    ```
 
    For mutual funds, run `uv run stocky mf import` using the Zerodha mutual fund instruments and AMFI files from step 1.

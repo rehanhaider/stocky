@@ -1350,7 +1350,7 @@ def _refresh_impl(
     on_done: Callable[[RefreshStep], None] | None = None,
     yahoo_progress: Callable[[str], contextlib.AbstractContextManager[ProgressCallback | None]] = _no_yahoo_progress,
 ) -> RefreshResult:
-    """Run the quarterly refresh in its fixed order and stop at the first step that fails.
+    """Run the monthly refresh in its fixed order and stop at the first step that fails.
 
     Each step calls the library function its own command calls, with that command's default input
     files, and commits on its own: a failure keeps what the earlier steps wrote. The rebuild runs first
@@ -1455,7 +1455,7 @@ def refresh(
         typer.Option("--json", help="Print the result as JSON on stdout and step and progress events on stderr."),
     ] = False,
 ) -> None:
-    """Run the quarterly refresh in order: rebuild, indices, debt, mutual funds, brokers, Yahoo NSE and BSE, summary.
+    """Run the monthly refresh in order: rebuild, indices, debt, mutual funds, brokers, Yahoo NSE and BSE, summary.
 
     The rebuild keeps SGB rows when the current table has them. Each step reads its command's default input files.
 
