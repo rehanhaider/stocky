@@ -134,18 +134,33 @@ def load_upstox(path: Path) -> pd.DataFrame:
         raise FileNotFoundError(f"Upstox instruments not found: {path}")
     with gzip.open(path, "rt", encoding="utf-8") as source:
         records = json.load(source)
-    required = set(UPSTOX_SOURCE_COLUMNS) | {"segment", "instrument_type"}
-    frame = pd.DataFrame(records, dtype=str).fillna("")
-    _require_columns(frame, required, f"Upstox instruments ({path})")
-    frame = frame.apply(lambda column: column.str.strip())
-    keep = frame["segment"].isin(["NSE_EQ", "BSE_EQ"])
-    keep &= ~frame["instrument_type"].isin(["INDEX", "IDX", "FUT", "CE", "PE", "W1"])
+    required = sorted({*UPSTOX_SOURCE_COLUMNS, "segment", "instrument_type"})
+    # A column no object has is reported first, as for a CSV file. Most files hold every column in the first object.
+    unseen = set(required)
+    for record in records:
+        unseen.difference_update(record)
+        if not unseen:
+            break
+    if unseen:
+        raise ValueError(f"Upstox instruments ({path}) is missing required columns: {', '.join(sorted(unseen))}")
+
+    def text(value: object) -> str:
+        return "" if value is None else str(value).strip()
+
+    # Most of the file is derivatives, so rows are filtered before building a frame from them.
+    kept = [
+        record
+        for record in records
+        if text(record.get("segment")) in {"NSE_EQ", "BSE_EQ"}
+        and text(record.get("instrument_type")) not in {"INDEX", "IDX", "FUT", "CE", "PE", "W1"}
+    ]
     # JSON objects have different fields. Check each kept object, not just their combined columns.
-    for record in (records[index] for index in frame.index[keep]):
-        missing = sorted(required.difference(record))
+    for record in kept:
+        missing = sorted(set(required).difference(record))
         if missing:
             raise ValueError(f"Upstox instruments ({path}) is missing required columns: {', '.join(missing)}")
-    cash = frame.loc[keep].copy()
+    cash = pd.DataFrame(kept, columns=required, dtype=str).fillna("")
+    cash = cash.apply(lambda column: column.str.strip())
     cash["exchange"] = cash["segment"].map({"NSE_EQ": "NSE", "BSE_EQ": "BSE"})
     return _finish(cash.rename(columns=UPSTOX_SOURCE_COLUMNS), "upstox")
 

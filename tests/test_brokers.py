@@ -235,6 +235,18 @@ def test_missing_columns(tmp_path, seed_consolidated, sources, broker, column):
             {"groww": load_groww, "upstox": load_upstox}[broker](sources[broker])
 
 
+def test_load_upstox_reads_padded_numeric_and_null_values_like_text(tmp_path):
+    records = [
+        {**UPSTOX, "segment": " NSE_EQ ", "instrument_type": " EQ ", "exchange_token": 2885, "name": None},
+        {**UPSTOX, "segment": "BSE_EQ", "instrument_type": " W1 ", "exchange_token": "1"},
+        {**UPSTOX, "segment": None, "exchange_token": "2"},
+    ]
+
+    frame = load_upstox(_gzip(tmp_path / "upstox.json.gz", records))
+
+    assert frame[["exchange", "exchange_token", "name"]].values.tolist() == [["NSE", "2885", None]]
+
+
 def test_upstox_checks_required_keys_in_each_cash_object(tmp_path):
     with pytest.raises(ValueError, match="missing required columns: isin"):
         load_upstox(_gzip(tmp_path / "upstox.json.gz", [UPSTOX, {k: v for k, v in UPSTOX.items() if k != "isin"}]))
