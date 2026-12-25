@@ -239,7 +239,7 @@ def test_cli_parquet_export_to_file_prints_summary(tmp_path, seed_consolidated, 
 
     assert result.exit_code == 0
     assert "Wrote 4 rows" in result.stdout
-    assert "as parquet." in result.stdout.replace("\n", "")
+    assert "as parquet." in " ".join(result.stdout.split())
     assert output.exists()
 
 
@@ -634,5 +634,5 @@ def test_cli_snapshot_existing_version_reports_on_stderr(tmp_path, seed_consolid
     result = runner.invoke(app, args)
 
     assert result.exit_code == 1
-    assert "already exists" in result.stderr
+    assert "already exists" in " ".join(result.stderr.split())
     assert result.stdout == ""

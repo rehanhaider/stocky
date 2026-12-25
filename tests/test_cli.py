@@ -68,7 +68,7 @@ def _seed_cached_yahoo_responses(db_path, symbols, suffix: str = "BO") -> None:
 
 
 def _use_interactive_defaults(monkeypatch, paths, db_path) -> None:
-    monkeypatch.setenv("COLUMNS", "200")
+    monkeypatch.setenv("COLUMNS", "400")
     # The menu backs up to, and prunes, the default backup directory, which is relative to the working directory.
     monkeypatch.chdir(db_path.parent)
     monkeypatch.setattr(cli, "DEFAULT_BHAVCOPY_DIR", paths.bse.parent)
@@ -150,7 +150,7 @@ def test_rebuild_include_sgb_reports_legacy_file_error(tmp_path, market_csv_buil
     db_path = tmp_path / "stocky.db"
 
     result = runner.invoke(
-        app, ["rebuild", *_rebuild_path_args(paths, db_path), "--include-sgb"], env={"COLUMNS": "200"}
+        app, ["rebuild", *_rebuild_path_args(paths, db_path), "--include-sgb"], env={"COLUMNS": "400"}
     )
 
     assert result.exit_code == 1
@@ -547,7 +547,7 @@ def test_status_reports_bracketed_error_text_on_stderr(tmp_path, runner, json_ou
 
     assert result.exit_code == 1
     assert result.stdout == ""
-    assert "[/]" in result.stderr
+    assert "[/]" in "".join(result.stderr.split())
     assert "Database not found" in result.stderr
 
 
@@ -2226,7 +2226,7 @@ def test_debt_query_reports_no_match_and_missing_table(tmp_path, seed_consolidat
 
     assert missing_table.exit_code == 1
     assert missing_table.stdout == ""
-    assert "stocky debt import" in missing_table.stderr
+    assert "stocky debt import" in " ".join(missing_table.stderr.split())
     assert no_match.exit_code == 0
     assert "No BSE debt instruments match 'nothing-like-this'" in no_match.stdout
 
@@ -2366,7 +2366,7 @@ def test_indices_query_reports_no_match_and_missing_table(tmp_path, seed_consoli
 
     assert missing.exit_code == 1
     assert missing.stdout == ""
-    assert "stocky indices import" in missing.stderr
+    assert "stocky indices import" in " ".join(missing.stderr.split())
     assert no_match.exit_code == 0
     assert "No indices match 'nothing-like-this'" in no_match.stdout
 
@@ -2580,7 +2580,7 @@ def test_brokers_query_errors(tmp_path, seed_consolidated, runner, json_output):
     seed_consolidated(db)
     result = runner.invoke(app, ["brokers", "query", "test", "--db", str(db), *(["--json"] if json_output else [])])
     assert result.exit_code == 1
-    assert "stocky brokers import" in result.stderr
+    assert "stocky brokers import" in " ".join(result.stderr.split())
     if json_output:
         assert result.stdout == ""
 

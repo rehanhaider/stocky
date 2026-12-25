@@ -33,8 +33,22 @@ async def _press(stocky_app, pilot, button_id: str) -> None:
     await _settle(stocky_app, pilot)
 
 
+async def _deliver(stocky_app, pilot) -> None:
+    """Let every posted message climb to the app.
+
+    One pause moves a message at least one step up the tree. After that Textual guesses from CPU use whether the
+    app is idle, and it guesses wrong when the machine is busy, so pause once per level instead. The depth is read
+    again each time because a screen that was just pushed has no widgets yet.
+    """
+    level = 0
+    while level <= max((len(widget.ancestors) for widget in stocky_app.screen.walk_children()), default=0):
+        await pilot.pause(0)
+        level += 1
+
+
 async def _settle(stocky_app, pilot) -> None:
     """Wait for runs and status reads; DirectoryTree keeps a loader worker alive for the app's lifetime."""
+    await _deliver(stocky_app, pilot)
     while stocky_app.status_loading or (
         jobs := [worker for worker in stocky_app.workers if worker.group == "job" and not worker.is_finished]
     ):
@@ -43,7 +57,7 @@ async def _settle(stocky_app, pilot) -> None:
         else:
             # An empty list means "every worker" to wait_for_complete, hence the loop condition.
             await stocky_app.workers.wait_for_complete(jobs)
-        await pilot.pause()
+        await _deliver(stocky_app, pilot)
 
 
 def _squash(text: str) -> str:
@@ -124,10 +138,10 @@ def test_rebuild_explicit_files_come_from_the_file_picker(tmp_path, market_csv_b
     async def scenario(stocky_app, pilot) -> None:
         stocky_app.pick_file(paths.bse)
         stocky_app.query_one("#pick-nse", RadioButton).value = True
-        await pilot.pause()
+        await _deliver(stocky_app, pilot)
         stocky_app.pick_file(paths.nse)
         stocky_app.query_one("#rebuild-dry-run", Checkbox).value = True
-        await pilot.pause()
+        await _deliver(stocky_app, pilot)
 
         assert stocky_app.source_mode() == "files"
         assert stocky_app.query_one("#bse-path", Input).value == str(paths.bse)
@@ -637,7 +651,7 @@ def test_search_lists_matches_and_shows_equivalents(tmp_path, seed_consolidated)
         search = stocky_app.query_one("#search-term", Input)
         search.value = "INFY"
         await search.action_submit()
-        await pilot.pause()
+        await _deliver(stocky_app, pilot)
 
         results = stocky_app.query_one("#search-results", DataTable)
         assert [row[0] for row in _rows(results)] == ["INE009A01021", "INE999Z01019"]
@@ -645,7 +659,7 @@ def test_search_lists_matches_and_shows_equivalents(tmp_path, seed_consolidated)
 
         results.move_cursor(row=1)
         results.action_select_cursor()
-        await pilot.pause()
+        await _deliver(stocky_app, pilot)
         equivalents = _rows(stocky_app.query_one("#equivalents", DataTable))
         assert ["ISIN", "INE999Z01019"] in equivalents
         assert ["Zerodha NSE", "INFYBEES"] in equivalents
@@ -654,12 +668,12 @@ def test_search_lists_matches_and_shows_equivalents(tmp_path, seed_consolidated)
         stocky_app.query_one("#search-exact", Checkbox).value = True
         search.value = "500325"
         await search.action_submit()
-        await pilot.pause()
+        await _deliver(stocky_app, pilot)
         assert ["BSE name", "RELIANCE INDUSTRIES"] in _rows(stocky_app.query_one("#equivalents", DataTable))
 
         search.value = "zzzzqqq"
         await search.action_submit()
-        await pilot.pause()
+        await _deliver(stocky_app, pilot)
         assert "No matches for 'zzzzqqq'." in _static_text(stocky_app, "#search-message")
         assert results.row_count == 0
 
