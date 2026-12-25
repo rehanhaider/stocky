@@ -239,7 +239,7 @@ def test_cli_parquet_export_to_file_prints_summary(tmp_path, seed_consolidated, 
 
     assert result.exit_code == 0
     assert "Wrote 4 rows" in result.stdout
-    assert "as parquet." in result.stdout.replace("\n", "")
+    assert "as parquet." in " ".join(result.stdout.split())
     assert output.exists()
 
 
