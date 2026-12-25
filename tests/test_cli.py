@@ -2226,7 +2226,7 @@ def test_debt_query_reports_no_match_and_missing_table(tmp_path, seed_consolidat
 
     assert missing_table.exit_code == 1
     assert missing_table.stdout == ""
-    assert "stocky debt import" in missing_table.stderr
+    assert "stocky debt import" in " ".join(missing_table.stderr.split())
     assert no_match.exit_code == 0
     assert "No BSE debt instruments match 'nothing-like-this'" in no_match.stdout
 
@@ -2366,7 +2366,7 @@ def test_indices_query_reports_no_match_and_missing_table(tmp_path, seed_consoli
 
     assert missing.exit_code == 1
     assert missing.stdout == ""
-    assert "stocky indices import" in missing.stderr
+    assert "stocky indices import" in " ".join(missing.stderr.split())
     assert no_match.exit_code == 0
     assert "No indices match 'nothing-like-this'" in no_match.stdout
 
@@ -2580,7 +2580,7 @@ def test_brokers_query_errors(tmp_path, seed_consolidated, runner, json_output):
     seed_consolidated(db)
     result = runner.invoke(app, ["brokers", "query", "test", "--db", str(db), *(["--json"] if json_output else [])])
     assert result.exit_code == 1
-    assert "stocky brokers import" in result.stderr
+    assert "stocky brokers import" in " ".join(result.stderr.split())
     if json_output:
         assert result.stdout == ""
 

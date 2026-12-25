@@ -428,7 +428,7 @@ def test_mf_query_reports_no_match_and_missing_table(tmp_path, seed_consolidated
 
     assert missing_table.exit_code == 1
     assert missing_table.stdout == ""
-    assert "stocky mf import" in missing_table.stderr
+    assert "stocky mf import" in " ".join(missing_table.stderr.split())
     assert no_match.exit_code == 0
     assert "No mutual funds match 'nothing-like-this'" in no_match.stdout
 

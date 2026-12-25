@@ -634,5 +634,5 @@ def test_cli_snapshot_existing_version_reports_on_stderr(tmp_path, seed_consolid
     result = runner.invoke(app, args)
 
     assert result.exit_code == 1
-    assert "already exists" in result.stderr
+    assert "already exists" in " ".join(result.stderr.split())
     assert result.stdout == ""
